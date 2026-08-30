@@ -1164,83 +1164,7 @@ def cmd_clean(ctx: AppContext, args: list[str]) -> None:
 
 # =============================================================================
 # 4. EXTENSIBLE RULE PIPELINE FOR THE SMART DISPATCHER (`auto`)
-#
-# `auto` walks an ordered, appendable list of rule functions. Each rule
-# inspects the shared AutoState and either claims the turn (does something
-# and returns True, ending the pipeline) or declines (returns False, so the
-# next rule gets a look). Adding a new heuristic is one @auto_rule function —
-# no branching logic to thread it through.
 # =============================================================================
-
-@dataclass
-class AutoState:
-    ctx: AppContext
-    state: dict
-    clip: str = ""
-    tests_passed: Optional[bool] = None
-    test_log: str = ""
-
-
-AUTO_RULES: list[Callable[[AutoState], bool]] = []
-
-
-def auto_rule(func: Callable[[AutoState], bool]) -> Callable[[AutoState], bool]:
-    """Appends `func` to the ordered rule pipeline. Rules run in registration
-    order; the first one to return True stops the pipeline for this run."""
-    AUTO_RULES.append(func)
-    return func
-
-
-@auto_rule
-def rule_pending_patch(a: AutoState) -> bool:
-    """A pending patch on the clipboard is almost always why you're back at
-    the terminal — handle that before anything else touches the clipboard
-    and overwrites it."""
-    a.clip = a.ctx.read_clipboard()
-    if a.clip.strip() and looks_like_diff(a.clip):
-        UI.info("Detected what looks like a patch on your clipboard.")
-        answer = UI.ask("Apply it now? (y/n): ").strip().lower()
-        if answer == 'y':
-            cmd_apply(a.ctx, [])
-            return True
-        UI.info("Skipping. Note: continuing past this will overwrite that clipboard content.")
-    return False
-
-
-@auto_rule
-def rule_failing_tests(a: AutoState) -> bool:
-    """Establish live state with a single test run; a failure is always the
-    next thing to act on."""
-    success, log = a.ctx.env.tests.run()
-    a.tests_passed = success
-    a.test_log = log
-    if not success:
-        UI.tip("Tests are failing — packaging the failure report now.")
-        cmd_sync(a.ctx, [], precomputed=(success, log))
-        return True
-    return False
-
-
-@auto_rule
-def rule_uncommitted_changes(a: AutoState) -> bool:
-    has_changes = a.ctx.env.git.has_uncommitted_changes() or bool(a.ctx.env.git.untracked_files())
-    if has_changes:
-        UI.success("Tests are passing, and you have uncommitted changes.")
-        answer = UI.ask("Copy a diff for review now? (y/n): ").strip().lower()
-        if answer == 'y':
-            cmd_diff(a.ctx, [])
-        else:
-            UI.info("Okay — run 'python astra.py diff' or 'sync' whenever you're ready.")
-        return True
-    return False
-
-
-@auto_rule
-def rule_nothing_to_do(a: AutoState) -> bool:
-    """Backstop rule — always claims, so the pipeline always ends cleanly."""
-    UI.success("Tests are passing and the working tree is clean. Nothing to do.")
-    return True
-
 
 @COMMANDS.register('auto', "smart dispatcher: inspects state, tells you what to do", aliases=('do',))
 def cmd_auto(ctx: AppContext, args: list[str]) -> None:
@@ -1255,11 +1179,16 @@ def cmd_auto(ctx: AppContext, args: list[str]) -> None:
     else:
         UI.info("No recorded state yet — this looks like a fresh start.")
 
-    auto_state = AutoState(ctx=ctx, state=state)
-    for rule in AUTO_RULES:
-        if rule(auto_state):
-            return
-
+    deps = AutoRuleDependencies(
+        ctx=ctx,
+        ui=UI,
+        looks_like_diff=looks_like_diff,
+        cmd_apply=cmd_apply,
+        cmd_sync=cmd_sync,
+        cmd_diff=cmd_diff,
+    )
+    auto_state = AutoState(ctx=ctx, state=state, deps=deps)
+    evaluate_auto_rules(auto_state)
 
 
 # =============================================================================
@@ -1613,6 +1542,19 @@ def main() -> None:
         sys.exit(1)
 
     spec.handler(ctx, sys.argv[2:])
+
+
+from astra.automation.rules import (
+    AUTO_RULES,
+    AutoRuleDependencies,
+    AutoState,
+    auto_rule,
+    evaluate_auto_rules,
+    rule_pending_patch,
+    rule_failing_tests,
+    rule_uncommitted_changes,
+    rule_nothing_to_do,
+)
 
 
 if __name__ == '__main__':

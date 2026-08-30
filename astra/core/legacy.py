@@ -320,7 +320,7 @@ class CommandRegistry:
     # purely cosmetic.
     DISPLAY_ORDER = (
         'pack', 'sync', 'diff', 'inspect', 'apply', 'rollback', 'loop',
-        'status', 'metrics', 'history', 'restore', 'clean', 'auto', 'plan', 'loop', 'recover', 'autopilot', 'run-safe', 'doctor',
+        'status', 'metrics', 'history', 'restore', 'clean', 'auto', 'plan', 'loop', 'recover', 'autopilot', 'memory', 'run-safe', 'doctor',
     )
 
     def usage(self) -> str:
@@ -556,6 +556,66 @@ class StorageManager:
         except Exception as e:
             UI.warn(f"Warning: could not write {self.STATE_PATH}: {e}")
         self.ensure_gitignored(self.STATE_PATH.name)
+
+
+    # -- engineering memory --------------------------------------------------
+
+    MEMORY_KEY = 'engineering_memory'
+
+    def load_memory_records(self):
+        """Load valid engineering-memory records from the existing state file."""
+        from astra.memory.models import MemoryRecord
+
+        state = self.load_state()
+        raw_records = state.get(self.MEMORY_KEY, [])
+        if not isinstance(raw_records, list):
+            return []
+
+        records = []
+        for item in raw_records:
+            try:
+                if isinstance(item, dict):
+                    records.append(MemoryRecord.from_dict(item))
+            except (TypeError, ValueError):
+                # Corrupt individual memory records are ignored; they never
+                # become authoritative merely because they exist on disk.
+                continue
+
+        return sorted(
+            records,
+            key=lambda record: (
+                record.timestamp,
+                record.category.value,
+                record.record_id,
+            ),
+        )
+
+    def save_memory_records(self, records) -> bool:
+        """Persist memory through the existing StorageManager/state mechanism."""
+        state = self.load_state()
+        state[self.MEMORY_KEY] = [
+            record.to_dict()
+            for record in sorted(
+                records,
+                key=lambda record: (
+                    record.timestamp,
+                    record.category.value,
+                    record.record_id,
+                ),
+            )
+        ]
+
+        try:
+            self.STATE_PATH.write_text(
+                json.dumps(state, indent=2),
+                encoding='utf-8',
+            )
+            self.ensure_gitignored(self.STATE_PATH.name)
+            return True
+        except Exception as exc:
+            UI.warn(f"Warning: could not persist engineering memory: {exc}")
+            return False
+
 
     # -- clipboard history -----------------------------------------------------
     # Every successful clipboard copy also archives a timestamped copy
@@ -1544,6 +1604,7 @@ def cmd_autopilot_35(ctx: AppContext, args: list[str]) -> None:
     from ..automation.decisions import BlockReason, TurnStatus
     from ..automation.recovery import execute_checkpoint_rollback
     from ..automation.turn import AutonomousTurnEngine
+    from ..memory.manager import EngineeringMemoryEngine
 
     yes = '--yes' in args or '-y' in args
     source_args = [a for a in args if a not in {'--yes', '-y'}]
@@ -1561,7 +1622,12 @@ def cmd_autopilot_35(ctx: AppContext, args: list[str]) -> None:
     print_artifact_report(artifact)
     _print_plan_35(plan)
 
-    result = AutonomousTurnEngine(ctx).execute_turn(
+    memory_engine = EngineeringMemoryEngine(ctx.storage)
+
+    result = AutonomousTurnEngine(
+        ctx,
+        memory_engine=memory_engine,
+    ).execute_turn(
         raw_response=raw,
         artifact=artifact,
         plan=plan,
@@ -1625,6 +1691,135 @@ def cmd_recovery_text_35(ctx: AppContext, failure: str) -> str:
 
 # Patch the existing recover handler's prompt generation by wrapping only its
 # content source; the public command name and Gucci-facing text remain intact.
+
+
+
+@COMMANDS.register(
+    'memory',
+    'inspect, add, verify, list, retrieve, or export engineering memory',
+)
+def cmd_memory_35(ctx: AppContext, args: list[str]) -> None:
+    """Deterministic engineering-memory CLI."""
+    from ..memory.manager import EngineeringMemoryEngine
+    from ..memory.models import MemoryCategory, MemoryFilter
+
+    engine = EngineeringMemoryEngine(ctx.storage)
+
+    if not args or args[0] in {'inspect'}:
+        summary = engine.state_summary()
+        print("ASTRA ENGINEERING MEMORY")
+        print(f"  Total:      {summary['total']}")
+        print(f"  Verified:   {summary['verified']}")
+        print(f"  Unverified: {summary['unverified']}")
+        print("  Categories:")
+        for name, count in summary["categories"].items():
+            print(f"    {name}: {count}")
+        return
+
+    subcmd = args[0]
+
+    if subcmd == 'add':
+        if len(args) < 5:
+            UI.info(
+                "Usage: python astra.py memory add "
+                "<category> <title> <statement> <evidence> "
+                "[path] [version] [tags]"
+            )
+            return
+
+        try:
+            category = MemoryCategory(args[1])
+        except ValueError:
+            UI.error(f"Unknown memory category: {args[1]}")
+            return
+
+        path = args[5] if len(args) > 5 else None
+        version = args[6] if len(args) > 6 else "v1.3.0-rc1"
+        tags = (
+            tuple(x for x in args[7].split(",") if x)
+            if len(args) > 7
+            else ()
+        )
+
+        record = engine.add_record(
+            category=category,
+            title=args[2],
+            statement=args[3],
+            evidence=args[4],
+            path=path,
+            version=version,
+            tags=tags,
+        )
+
+        print(f"UNVERIFIED RECORD CREATED: {record.record_id}")
+        return
+
+    if subcmd == 'verify':
+        if len(args) < 2:
+            UI.info("Usage: python astra.py memory verify <record_id> [evidence]")
+            return
+
+        evidence = args[2] if len(args) > 2 else None
+        record = engine.verify_record(
+            args[1],
+            verifier="cli_user",
+            verification_evidence=evidence,
+        )
+
+        if record is None:
+            UI.error(f"Memory record not found: {args[1]}")
+        else:
+            UI.success(f"Memory record verified: {record.record_id}")
+        return
+
+    if subcmd == 'list':
+        category = None
+        if len(args) > 1:
+            try:
+                category = MemoryCategory(args[1])
+            except ValueError:
+                UI.error(f"Unknown memory category: {args[1]}")
+                return
+
+        records = engine.list_records(
+            MemoryFilter(
+                category=category,
+                verified_only=False,
+            )
+        )
+
+        for record in records:
+            state = "VERIFIED" if record.is_verified else "UNVERIFIED"
+            print(
+                f"[{state}] "
+                f"{record.category.value.upper():<12} "
+                f"{record.record_id}"
+            )
+        print(f"\n{len(records)} record(s)")
+        return
+
+    if subcmd == 'retrieve':
+        records = engine.retrieve_records(
+            MemoryFilter(verified_only=True)
+        )
+
+        for record in records:
+            print(
+                f"[VERIFIED] "
+                f"{record.category.value.upper():<12} "
+                f"{record.title}: {record.statement}"
+            )
+        return
+
+    if subcmd in {'export', 'context'}:
+        path = args[1] if len(args) > 1 else None
+        print(engine.export_context(path=path))
+        return
+
+    UI.info(
+        "Usage: python astra.py memory "
+        "[inspect | add | verify | list | retrieve | export]"
+    )
 
 
 # =============================================================================

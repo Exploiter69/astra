@@ -23,8 +23,24 @@ from .verification import execute_verification, select_project_verification
 class AutonomousTurnEngine:
     """Run exactly one bounded detect/plan/apply/verify/recover turn."""
 
-    def __init__(self, ctx: Any):
+    def __init__(self, ctx: Any, memory_engine: Any = None):
         self.ctx = ctx
+        self.memory_engine = memory_engine
+
+    def get_verified_context(
+        self,
+        path_filter: Optional[str] = None,
+        version: Optional[str] = None,
+        tag: Optional[str] = None,
+    ) -> Optional[str]:
+        """Return authoritative memory context without granting execution authority."""
+        if self.memory_engine is None:
+            return None
+        return self.memory_engine.export_context(
+            path=path_filter,
+            version=version,
+            tag=tag,
+        )
 
     def evaluate_preflight(
         self,

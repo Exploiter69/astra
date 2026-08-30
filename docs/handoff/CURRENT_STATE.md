@@ -22,7 +22,7 @@ The v1.0.0 tag must remain immutable and recoverable.
 
 Current branch: master
 Last verified code commit: fa9cea0
-Handoff checkpoint commit: 256d52bd9b8f93d248f3d2a13ac2aa26cd3bdd70
+Previous handoff checkpoint commit: 256d52bd9b8f93d248f3d2a13ac2aa26cd3bdd70
 Current milestone: v1.1.0
 Completed step: Step B
 Next approved step: Step C
@@ -89,7 +89,7 @@ Step A:
 COMPLETE.
 
 Step B:
-NEXT.
+COMPLETE.
 
 Step B objective:
 Extract the auto-rule pipeline from core/legacy.py into a dedicated automation/rules module while preserving behavior exactly.
@@ -170,6 +170,6 @@ These are future/proposed capabilities unless explicitly implemented and verifie
 
 ## Next Action
 
-Continue with v1.1.0 Step B only after this checkpoint is committed and verified.
+Continue with v1.1.0 Step C only after this checkpoint is committed and verified.
 
 END CHECKPOINT

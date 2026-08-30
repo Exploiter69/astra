@@ -2110,6 +2110,89 @@ def cmd_autonomous_run_80(ctx: AppContext, args: list[str]) -> None:
     else:
         UI.warn('Bounded autonomous orchestration stopped without completion.')
 
+
+@COMMANDS.register(
+    'autonomous-cycle',
+    'run one complete bounded autonomous engineering cycle',
+)
+def cmd_autonomous_cycle_90(ctx: AppContext, args: list[str]) -> None:
+    """Run the v1.9 final bounded autonomous engineering cycle."""
+    from ..automation.cycle import (
+        BoundedAutonomousEngineeringCycle,
+        parse_cycle_input,
+    )
+
+    yes = '--yes' in args or '-y' in args
+    source_args = [x for x in args if x not in {'--yes', '-y'}]
+
+    source = (
+        Path(source_args[0]).read_text(
+            encoding='utf-8',
+            errors='replace',
+        )
+        if source_args and Path(source_args[0]).exists()
+        else (' '.join(source_args).strip() or ctx.read_clipboard())
+    )
+
+    goal, executable_payloads, replan_payloads = parse_cycle_input(source)
+
+    if not goal:
+        UI.info(
+            'Usage: python astra.py autonomous-cycle [--yes] '
+            '<goal or JSON manifest>'
+        )
+        return
+
+    from ..automation.recovery import execute_checkpoint_rollback
+
+    result = BoundedAutonomousEngineeringCycle(
+        ctx,
+        max_steps=5,
+    ).run(
+        goal,
+        executable_payloads=executable_payloads,
+        replan_payloads=replan_payloads,
+        yes=yes,
+        plan_summary_fn=_plan_summary_35_final,
+        apply_fn=_apply_artifact_non_interactive,
+        get_fingerprint_fn=_workspace_fingerprint_35,
+        confirm_fn=UI.ask,
+        record_fn=_record_35,
+        rollback_fn=execute_checkpoint_rollback,
+    )
+
+    print('ASTRA FINAL BOUNDED AUTONOMOUS CYCLE')
+    print(f'Goal:          {result.goal}')
+    print(f'State:         {result.state.value}')
+    print(f'Initial Plan:  {result.orchestration.initial_plan_id}')
+    print(f'Initial Status:{result.orchestration.initial_status}')
+    print(
+        f'Initial Steps: {result.orchestration.initial_completed_steps}/'
+        f'{result.orchestration.initial_total_steps}'
+    )
+    print(f'Replanned:     {result.orchestration.replanned}')
+
+    if result.orchestration.replanned:
+        print(f'Replan ID:     {result.orchestration.replan_id}')
+        print(f'Replan Status: {result.orchestration.replan_status}')
+        print(
+            f'Replan Steps:  {result.orchestration.replan_completed_steps}/'
+            f'{result.orchestration.replan_total_steps}'
+        )
+
+    print(f'Reason:        {result.orchestration.reason}')
+
+    if result.recovery_bundle is not None:
+        print()
+        print(result.recovery_bundle.render())
+
+    if result.succeeded:
+        UI.success('ASTRA final bounded autonomous cycle completed.')
+    elif result.state.value == 'recovering':
+        UI.error('ASTRA cycle requires recovery; see the recovery bundle above.')
+    else:
+        UI.warn('ASTRA autonomous cycle stopped without completion.')
+
 def main() -> None:
     ctx = build_context()
 

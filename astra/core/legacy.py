@@ -1822,6 +1822,80 @@ def cmd_memory_35(ctx: AppContext, args: list[str]) -> None:
     )
 
 
+
+@COMMANDS.register('task-plan', 'decompose a bounded task session and display verified memory context')
+def cmd_task_plan_40(ctx: AppContext, args: list[str]) -> None:
+    from ..automation.decomposition import decompose_task_input
+    from ..automation.session import BoundedTaskSessionEngine
+    from ..memory.manager import EngineeringMemoryEngine
+
+    source = Path(args[0]).read_text(encoding='utf-8', errors='replace') if args else ctx.read_clipboard()
+    if not source.strip():
+        UI.info('No task input found.')
+        return
+
+    session = decompose_task_input(source, task_description='Task Plan Dry Run')
+    engine = BoundedTaskSessionEngine(ctx, memory_engine=EngineeringMemoryEngine(ctx.storage))
+    memory = engine.retrieve_verified_memory()
+
+    print('ASTRA BOUNDED TASK PLAN')
+    print(f'Session ID: {session.session_id}')
+    print(f'Steps:      {len(session.steps)}')
+    print(f'Max steps:  {session.max_steps}')
+    print(f'Memory:     {"available" if memory else "none"}')
+    for step in session.steps:
+        scope = ', '.join(step.declared_files) if step.declared_files else 'any'
+        print(f'  [{step.step_index + 1}] {step.title} (scope: {scope})')
+
+
+@COMMANDS.register('task', 'execute a bounded multi-step engineering task using existing ASTRA turn safety')
+def cmd_task_40(ctx: AppContext, args: list[str]) -> None:
+    from ..automation.decomposition import decompose_task_input
+    from ..automation.recovery import execute_checkpoint_rollback
+    from ..automation.session import BoundedTaskSessionEngine
+    from ..memory.manager import EngineeringMemoryEngine
+
+    yes = '--yes' in args or '-y' in args
+    source_args = [arg for arg in args if arg not in {'--yes', '-y'}]
+    source = Path(source_args[0]).read_text(encoding='utf-8', errors='replace') if source_args else ctx.read_clipboard()
+    if not source.strip():
+        UI.info('No task input found.')
+        return
+
+    session = decompose_task_input(source, task_description='Autonomous Task Session')
+    engine = BoundedTaskSessionEngine(ctx, memory_engine=EngineeringMemoryEngine(ctx.storage))
+    result = engine.run_session(
+        session=session,
+        yes=yes,
+        plan_summary_fn=_plan_summary_35_final,
+        apply_fn=_apply_artifact_non_interactive,
+        get_fingerprint_fn=_workspace_fingerprint_35,
+        confirm_fn=UI.ask,
+        record_fn=_record_35,
+        rollback_fn=execute_checkpoint_rollback,
+    )
+
+    print('ASTRA BOUNDED TASK SESSION')
+    print(f'Session:   {result.session_id}')
+    print(f'Status:    {result.status.value}')
+    print(f'Completed: {result.completed_steps}/{result.total_steps}')
+    print(f'Memory:    {"yes" if result.memory_context_used else "no"}')
+    if result.failed_step_index is not None:
+        print(f'Failed:    step {result.failed_step_index + 1}')
+    if result.reason:
+        print(f'Reason:    {result.reason}')
+
+    if result.status.value == 'completed':
+        UI.success('Bounded task session completed successfully.')
+    elif result.status.value == 'recovery_required':
+        UI.error('Bounded task session requires recovery.')
+    elif result.status.value == 'stopped_by_user':
+        UI.info('Bounded task session stopped by user.')
+    elif result.status.value == 'max_steps_exceeded':
+        UI.warn('Bounded task session reached its maximum step bound.')
+    else:
+        UI.error(f'Bounded task session did not complete: {result.reason or "blocked"}')
+
 # =============================================================================
 # entrypoint
 # =============================================================================

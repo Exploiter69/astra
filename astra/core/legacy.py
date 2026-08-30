@@ -397,6 +397,26 @@ class GitAdapter:
         result = subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True, check=False)
         return result.stdout
 
+    def current_branch(self) -> str:
+        """Read-only current branch using fixed git arguments."""
+        result = subprocess.run(
+            ['git', 'branch', '--show-current'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result.stdout.strip() if result.returncode == 0 else 'unknown'
+
+    def head_commit(self) -> str:
+        """Read-only HEAD query using fixed git arguments."""
+        result = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result.stdout.strip() if result.returncode == 0 else 'unknown'
+
     def has_uncommitted_changes(self) -> bool:
         return bool(self.status_porcelain().strip())
 
@@ -1895,6 +1915,98 @@ def cmd_task_40(ctx: AppContext, args: list[str]) -> None:
         UI.warn('Bounded task session reached its maximum step bound.')
     else:
         UI.error(f'Bounded task session did not complete: {result.reason or "blocked"}')
+
+@COMMANDS.register('task-run', 'execute an executable evidence-grounded task plan')
+def cmd_task_run_40(ctx: AppContext, args: list[str]) -> None:
+    import json
+    from ..automation.recovery import execute_checkpoint_rollback
+    from ..automation.session import BoundedTaskSessionEngine
+    from ..automation.session_models import SessionTerminalStatus
+    from ..memory.manager import EngineeringMemoryEngine
+    from ..planning.autonomous import EvidenceGroundedPlanner
+    from ..planning.evidence import EvidenceCollector
+    from ..planning.normalizer import normalize_task_goal
+    from ..planning.observation import observe_repository
+
+    yes = '--yes' in args or '-y' in args
+    source_args = [x for x in args if x not in {'--yes', '-y'}]
+    source = (
+        Path(source_args[0]).read_text(encoding='utf-8', errors='replace')
+        if source_args and Path(source_args[0]).exists()
+        else (' '.join(source_args).strip() or ctx.read_clipboard())
+    )
+
+    if not source.strip():
+        UI.info('Usage: python astra.py task-run [--yes] <executable plan json>')
+        return
+
+    try:
+        payload = json.loads(source)
+    except (TypeError, ValueError):
+        UI.error('task-run requires JSON input.')
+        return
+
+    if not isinstance(payload, dict) or not payload.get('goal'):
+        UI.error('task-run input requires a non-empty "goal".')
+        return
+
+    goal = normalize_task_goal(
+        str(payload['goal']),
+        explicit_files=payload.get('files'),
+        explicit_verification=payload.get('verification'),
+        constraints=payload.get('constraints'),
+    )
+    observation = observe_repository(ctx)
+    memory = EngineeringMemoryEngine(ctx.storage)
+    evidence = EvidenceCollector(memory).collect_evidence(goal, observation)
+    plan = EvidenceGroundedPlanner().create_plan(
+        goal,
+        observation,
+        evidence,
+        executable_payloads=payload.get('steps'),
+    )
+
+    if plan.is_blocked:
+        UI.error(
+            'Task plan blocked: '
+            f'{plan.metadata.get("block_reason", "blocked")}'
+        )
+        return
+
+    if not plan.is_executable:
+        UI.error(
+            'Task plan is dry-run only. '
+            'Executable raw_response/patch payloads are required.'
+        )
+        return
+
+    result = BoundedTaskSessionEngine(
+        ctx,
+        memory_engine=memory,
+    ).run_plan(
+        plan=plan,
+        yes=yes,
+        plan_summary_fn=_plan_summary_35_final,
+        apply_fn=_apply_artifact_non_interactive,
+        get_fingerprint_fn=_workspace_fingerprint_35,
+        confirm_fn=UI.ask,
+        record_fn=_record_35,
+        rollback_fn=execute_checkpoint_rollback,
+    )
+
+    print('ASTRA EVIDENCE-GROUNDED TASK RUN')
+    print(f'Plan:      {plan.plan_id}')
+    print(f'Status:    {result.status.value}')
+    print(f'Completed: {result.completed_steps}/{result.total_steps}')
+    if result.reason:
+        print(f'Reason:    {result.reason}')
+
+    if result.status == SessionTerminalStatus.COMPLETED:
+        UI.success('Evidence-grounded task plan completed successfully.')
+    elif result.status == SessionTerminalStatus.RECOVERY_REQUIRED:
+        UI.error('Task plan requires recovery.')
+    else:
+        UI.warn('Task plan did not complete.')
 
 # =============================================================================
 # entrypoint

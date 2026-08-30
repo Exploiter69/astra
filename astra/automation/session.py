@@ -6,6 +6,7 @@ from typing import Any, Callable, Optional
 
 from ..memory.manager import EngineeringMemoryEngine
 from ..memory.models import MemoryCategory, MemoryFilter
+from ..planning.models import TaskPlan
 from .decisions import TurnStatus
 from .decomposition import DEFAULT_MAX_STEPS
 from .session_models import (
@@ -83,6 +84,103 @@ class BoundedTaskSessionEngine:
             initial_workspace_fingerprint=initial_fp,
             final_workspace_fingerprint=final_fp,
             reason=reason,
+        )
+
+    def run_plan(
+        self,
+        plan: TaskPlan,
+        yes: bool = False,
+        plan_summary_fn=None,
+        apply_fn=None,
+        get_fingerprint_fn=None,
+        confirm_fn=None,
+        record_fn=None,
+        rollback_fn=None,
+    ) -> SessionResult:
+        """Execute only a fully executable TaskPlan through run_session()."""
+        if plan.is_blocked:
+            return SessionResult(
+                session_id=plan.plan_id,
+                status=SessionTerminalStatus.BLOCKED,
+                lifecycle_state=SessionLifecycleState.BLOCKED,
+                total_steps=len(plan.steps),
+                completed_steps=0,
+                memory_context_used=self.retrieve_verified_memory(),
+                initial_workspace_fingerprint=plan.fingerprint_at_creation,
+                final_workspace_fingerprint=plan.fingerprint_at_creation,
+                reason=f"Task plan is blocked: {plan.metadata.get('block_reason', 'blocked')}",
+            )
+
+        if not plan.is_executable:
+            return SessionResult(
+                session_id=plan.plan_id,
+                status=SessionTerminalStatus.BLOCKED,
+                lifecycle_state=SessionLifecycleState.BLOCKED,
+                total_steps=len(plan.steps),
+                completed_steps=0,
+                memory_context_used=self.retrieve_verified_memory(),
+                initial_workspace_fingerprint=plan.fingerprint_at_creation,
+                final_workspace_fingerprint=plan.fingerprint_at_creation,
+                reason="Task plan is dry-run only; executable raw_response payloads are required.",
+            )
+
+        current_fp = (
+            get_fingerprint_fn(self.ctx)
+            if get_fingerprint_fn
+            else plan.fingerprint_at_creation
+        )
+        if plan.fingerprint_at_creation and current_fp != plan.fingerprint_at_creation:
+            return SessionResult(
+                session_id=plan.plan_id,
+                status=SessionTerminalStatus.BLOCKED,
+                lifecycle_state=SessionLifecycleState.BLOCKED,
+                total_steps=len(plan.steps),
+                completed_steps=0,
+                memory_context_used=self.retrieve_verified_memory(),
+                initial_workspace_fingerprint=plan.fingerprint_at_creation,
+                final_workspace_fingerprint=current_fp,
+                reason="Workspace changed since plan creation; replan required.",
+            )
+
+        task_steps = tuple(
+            TaskStep(
+                step_id=step.step_id,
+                step_index=step.order - 1,
+                title=step.title,
+                raw_response=step.raw_response,
+                declared_files=step.expected_files,
+                expected_verification=step.expected_verification,
+                metadata={
+                    "objective": step.objective,
+                    "rationale": step.rationale,
+                    "evidence_refs": step.evidence_refs,
+                    "dependencies": step.dependencies,
+                },
+            )
+            for step in plan.steps
+        )
+
+        session = TaskSession(
+            session_id=plan.plan_id,
+            task_description=plan.goal.goal_text,
+            max_steps=plan.max_steps,
+            steps=task_steps,
+            created_at=plan.created_at or "v1.5.0-rc1",
+            metadata={
+                "plan_risk": plan.risk.value,
+                "is_replanned": plan.is_replanned,
+            },
+        )
+
+        return self.run_session(
+            session=session,
+            yes=yes,
+            plan_summary_fn=plan_summary_fn,
+            apply_fn=apply_fn,
+            get_fingerprint_fn=get_fingerprint_fn,
+            confirm_fn=confirm_fn,
+            record_fn=record_fn,
+            rollback_fn=rollback_fn,
         )
 
     def run_session(

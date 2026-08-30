@@ -1408,17 +1408,151 @@ def cmd_run_safe_35(ctx: AppContext, args: list[str]) -> None:
         UI.error('Safe command failed.')
 
 
+def _apply_artifact_non_interactive(ctx: AppContext, raw: str, artifact) -> ApplyResult:
+    """Apply one already-detected artifact without interactive prompts.
+
+    For tracked dirty workspaces, the existing ASTRA checkpoint is created only
+    after git.apply --check succeeds. The checkpoint is resolved through the
+    existing CHECKPOINT_LABEL resolver; no arbitrary stash index is guessed.
+    """
+    from ..automation.decisions import ApplyResult, BlockReason
+
+    if not artifact or artifact.kind in {'empty', 'unknown'} or not artifact.files:
+        return ApplyResult(
+            success=False,
+            mutation_attempted=False,
+            error="No actionable artifact files found",
+            block_reason=BlockReason.NO_ACTIONABLE_CHANGES,
+        )
+
+    if ctx.env.git.untracked_files():
+        return ApplyResult(
+            success=False,
+            mutation_attempted=False,
+            error="Untracked files are present; autonomous checkpointing is unsafe.",
+            block_reason=BlockReason.UNTRACKED_FILES_PRESENT,
+        )
+
+    if artifact.kind == 'unified_diff':
+        patch_text = sanitize_patch(raw)
+    else:
+        patch_text, warnings = _make_unified_patch(artifact.files)
+        for warning in warnings:
+            UI.warn(warning)
+        patch_text = sanitize_patch(patch_text)
+
+    if not patch_text.strip():
+        return ApplyResult(
+            success=False,
+            mutation_attempted=False,
+            error="Empty patch generated from artifact",
+            block_reason=BlockReason.NO_ACTIONABLE_CHANGES,
+        )
+
+    dirty = bool(ctx.env.git.has_uncommitted_changes())
+    patch_path = Path("temp.patch")
+    checkpoint_created = False
+    checkpoint_ref = None
+
+    try:
+        patch_path.write_text(patch_text, encoding='utf-8')
+        check_res = ctx.env.git.apply_check(patch_path)
+        if check_res.returncode != 0:
+            return ApplyResult(
+                success=False,
+                mutation_attempted=False,
+                error=f"git.apply_check failed: {check_res.stderr.strip()}",
+                block_reason=BlockReason.APPLY_CHECK_FAILED,
+            )
+
+        if dirty:
+            checkpoint_created = bool(create_checkpoint(ctx))
+            if not checkpoint_created:
+                return ApplyResult(
+                    success=False,
+                    mutation_attempted=False,
+                    error="Checkpoint creation failed on dirty workspace; aborting before mutation.",
+                    block_reason=BlockReason.CHECKPOINT_FAILED,
+                )
+
+            checkpoint_ref = find_checkpoint_ref(ctx)
+            if not checkpoint_ref:
+                return ApplyResult(
+                    success=False,
+                    mutation_attempted=False,
+                    checkpoint_created=True,
+                    checkpoint_ref=None,
+                    error=(
+                        "Checkpoint was created but its exact checkpoint_ref could not be resolved; "
+                        "aborting before mutation without resetting or guessing a stash."
+                    ),
+                    block_reason=BlockReason.CHECKPOINT_REF_MISSING,
+                )
+
+            recheck_res = ctx.env.git.apply_check(patch_path)
+            if recheck_res.returncode != 0:
+                restore_res = ctx.env.git.stash_pop(checkpoint_ref)
+                error = f"git.apply_check failed after checkpointing: {recheck_res.stderr.strip()}"
+                if restore_res.returncode != 0:
+                    error += f"; checkpoint restore also failed: {restore_res.stderr.strip()}"
+                    block_reason = BlockReason.CHECKPOINT_FAILED
+                else:
+                    block_reason = BlockReason.APPLY_CHECK_FAILED
+                return ApplyResult(
+                    success=False,
+                    mutation_attempted=False,
+                    checkpoint_created=True,
+                    checkpoint_ref=checkpoint_ref,
+                    error=error,
+                    block_reason=block_reason,
+                )
+
+        apply_res = ctx.env.git.apply(patch_path)
+        if apply_res.returncode != 0:
+            return ApplyResult(
+                success=False,
+                mutation_attempted=True,
+                checkpoint_created=checkpoint_created,
+                checkpoint_ref=checkpoint_ref,
+                error=f"git.apply failed: {apply_res.stderr.strip()}",
+                block_reason=BlockReason.APPLY_FAILED,
+            )
+
+        if not run_syntax_preflight(patch_text):
+            return ApplyResult(
+                success=False,
+                mutation_attempted=True,
+                checkpoint_created=checkpoint_created,
+                checkpoint_ref=checkpoint_ref,
+                error="Syntax preflight check failed",
+                block_reason=BlockReason.SYNTAX_PREFLIGHT_FAILED,
+            )
+
+        return ApplyResult(
+            success=True,
+            mutation_attempted=True,
+            checkpoint_created=checkpoint_created,
+            checkpoint_ref=checkpoint_ref,
+        )
+    finally:
+        patch_path.unlink(missing_ok=True)
+
+
 @COMMANDS.register('autopilot', 'observe, plan, apply file changes, run safe validation, and recover on failure')
 def cmd_autopilot_35(ctx: AppContext, args: list[str]) -> None:
-    """One conservative end-to-end turn.
+    """One conservative end-to-end turn using the bounded turn engine."""
+    from ..automation.decisions import BlockReason, TurnStatus
+    from ..automation.recovery import execute_checkpoint_rollback
+    from ..automation.turn import AutonomousTurnEngine
 
-    --yes permits low-risk file changes without an extra prompt. It never
-    bypasses stale-response protection and never executes a command that fails
-    the exact unattended allow-list.
-    """
     yes = '--yes' in args or '-y' in args
     source_args = [a for a in args if a not in {'--yes', '-y'}]
-    raw = Path(source_args[0]).read_text(encoding='utf-8', errors='replace') if source_args else ctx.read_clipboard()
+    source_path = source_args[0] if source_args else None
+    raw = (
+        Path(source_path).read_text(encoding='utf-8', errors='replace')
+        if source_path
+        else ctx.read_clipboard()
+    )
     if not raw.strip():
         UI.info('No model response found.')
         return
@@ -1427,84 +1561,66 @@ def cmd_autopilot_35(ctx: AppContext, args: list[str]) -> None:
     print_artifact_report(artifact)
     _print_plan_35(plan)
 
-    current_fp = _workspace_fingerprint_35(ctx)
-    state = ctx.storage.load_state()
-    saved_fp = state.get('workspace_fingerprint')
-    if saved_fp and saved_fp != current_fp:
-        UI.error('STALE RESPONSE — workspace changed since the recorded outbound context. Apply blocked.')
-        UI.info("Run 'python astra.py pack' or 'python astra.py diff' to refresh the model context.")
-        return
+    result = AutonomousTurnEngine(ctx).execute_turn(
+        raw_response=raw,
+        artifact=artifact,
+        plan=plan,
+        yes=yes,
+        apply_fn=_apply_artifact_non_interactive,
+        get_fingerprint_fn=_workspace_fingerprint_35,
+        confirm_fn=UI.ask,
+        record_fn=_record_35,
+        rollback_fn=execute_checkpoint_rollback,
+    )
 
-    if artifact.kind == 'unknown' or not artifact.files:
-        if artifact.commands:
-            UI.warn('Commands detected, but there are no file changes to apply automatically.')
-        else:
-            UI.error('No actionable file changes detected.')
-        return
-
-    if plan['risk'] in {'high', 'unknown'}:
-        UI.warn('This response contains commands that are not eligible for unattended execution.')
-        for c in plan['commands']:
-            print(f"    [{c['effective_risk'].upper()}] {c['command']}")
-        UI.info('Review with: python astra.py plan')
-        return
-
-    if not yes:
-        answer = UI.ask('Apply this low-risk file plan? (y/n): ').strip().lower()
-        if answer != 'y':
-            UI.info('Autopilot stopped before mutation.')
-            return
-
-    # Reuse the established, validated apply path for file mutation. It still
-    # creates its own checkpoint and git.apply --check gate.
-    before = _workspace_fingerprint_35(ctx)
-    cmd_apply(ctx, [])
-    after = _workspace_fingerprint_35(ctx)
-    changed = before != after
-    if not changed:
-        UI.warn('No workspace change was observed after apply; stopping the loop.')
-        return
-
-    # Execute only exact safe validation commands that were explicitly present.
-    command_results = []
-    for c in plan['commands']:
-        command = c['command']
-        if not c.get('unattended_allowed'):
-            continue
-        ok, log = run_safe_command(command, Path('.'))
-        command_results.append((command, ok, log))
-        if not ok:
-            failure = f"Command failed: {command}\n\n{log.strip()}"
-            _record_35(ctx, 'autopilot-failed', tests_passed=False,
-                       workspace_fingerprint=_workspace_fingerprint_35(ctx),
-                       last_result='failed', failure=failure)
-            prompt = cmd_recovery_text_35(ctx, failure)
-            ctx.copy_to_clipboard(prompt, label='recovery')
-            UI.error('Validation failed. A fresh recovery prompt was copied to the clipboard.')
-            return
-
-    _record_35(ctx, 'autopilot-success', tests_passed=True if command_results else None,
-               workspace_fingerprint=_workspace_fingerprint_35(ctx), last_result='success')
-    UI.success('ASTRA 3.5 autopilot turn completed.')
+    if result.status == TurnStatus.BLOCKED:
+        block_reason = result.metadata.get('block_reason')
+        if block_reason == BlockReason.STALE_WORKSPACE:
+            UI.error('STALE RESPONSE — workspace changed since the recorded outbound context. Apply blocked.')
+            UI.info("Run 'python astra.py pack' or 'python astra.py diff' to refresh the model context.")
+        elif block_reason == BlockReason.UNTRACKED_FILES_PRESENT:
+            UI.error('Blocked: untracked files are present in the workspace. Autonomous checkpointing is unsafe.')
+        elif block_reason == BlockReason.NO_ACTIONABLE_CHANGES:
+            if getattr(artifact, 'commands', None):
+                UI.warn('Commands detected, but there are no file changes to apply automatically.')
+            else:
+                UI.error('No actionable file changes detected.')
+        elif block_reason == BlockReason.HIGH_RISK_COMMANDS:
+            UI.warn('This response contains commands that are not eligible for unattended execution.')
+            for command in plan.get('commands', []):
+                print(f"    [{command.get('effective_risk', 'UNKNOWN').upper()}] {command.get('command')}")
+            UI.info('Review with: python astra.py plan')
+        elif block_reason == BlockReason.NO_VERIFICATION_CANDIDATE:
+            UI.warn('No approved verification candidate found for project profile. Turn requires review.')
+            UI.info('Review with: python astra.py plan')
+        elif block_reason in {
+            BlockReason.CHECKPOINT_FAILED,
+            BlockReason.CHECKPOINT_REF_MISSING,
+            BlockReason.APPLY_CHECK_FAILED,
+            BlockReason.APPLY_FAILED,
+            BlockReason.SYNTAX_PREFLIGHT_FAILED,
+        }:
+            UI.error(f'Autonomous apply blocked: {result.failure_reason}')
+    elif result.status == TurnStatus.STOPPED_BY_USER:
+        UI.info('Autopilot stopped before mutation.')
+    elif result.status == TurnStatus.NO_MUTATION:
+        UI.warn('No workspace change was observed after apply; stopping the turn.')
+        if result.rollback_attempted and not result.rollback_succeeded:
+            UI.error(f'Rollback failed: {result.rollback_message}')
+    elif result.status == TurnStatus.RECOVERY_REQUIRED:
+        if result.rollback_attempted:
+            if result.rollback_succeeded:
+                UI.warn('Pre-apply workspace checkpoint was automatically restored.')
+            else:
+                UI.error(f'Rollback failed: {result.rollback_message}')
+        UI.error('Validation failed. A fresh recovery prompt was copied to the clipboard.')
+    elif result.status == TurnStatus.SUCCEEDED:
+        UI.success('ASTRA 3.5 autopilot turn completed.')
 
 
 def cmd_recovery_text_35(ctx: AppContext, failure: str) -> str:
-    try:
-        if not ctx.env.git.is_repo():
-            status = 'git status unavailable'
-        else:
-            status = ctx.env.git.status_porcelain()
-    except Exception:
-        status = 'git status unavailable'
-    return (
-        'ASTRA RECOVERY REQUEST\n\n'
-        'The previous model-generated change was applied, but verification failed.\n'
-        'Work against the CURRENT workspace, not an older response.\n\n'
-        f'Failure:\n{failure.strip()}\n\n'
-        f'Current Git status:\n{status.strip() or "clean"}\n\n'
-        'Return the smallest correction required for the CURRENT workspace. '
-        'Use any Astra-supported artifact format. Do not assume the previous patch still applies.'
-    )
+    from ..automation.recovery import build_recovery_prompt, capture_git_status
+    return build_recovery_prompt(failure, capture_git_status(ctx))
 
 
 # Patch the existing recover handler's prompt generation by wrapping only its

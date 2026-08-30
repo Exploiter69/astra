@@ -21,11 +21,11 @@ The v1.0.0 tag must remain immutable and recoverable.
 ## Current State
 
 Current branch: master
-Last verified code commit: fb3f87cd767941439430d4251ef97bee92d6a2a4
+Last verified code commit: fa9cea0
 Handoff checkpoint commit: 256d52bd9b8f93d248f3d2a13ac2aa26cd3bdd70
 Current milestone: v1.1.0
-Completed step: Step A
-Next approved step: Step B
+Completed step: Step B
+Next approved step: Step C
 
 ## Step A
 
@@ -43,14 +43,14 @@ Completed changes:
 
 ## Verification
 
-Baseline before Step A:
-44 tests passing.
+Baseline before Step B:
+69 tests passing.
 
-After Step A:
-50 tests passing.
+After Step B:
+69 tests passing.
 
-Step A-specific tests:
-6 passed.
+Step B-specific baseline tests:
+19 passed.
 
 Adversarial suite:
 50 tests passed.
@@ -66,7 +66,7 @@ Regression gate:
 PASS
 
 Working tree:
-clean at the Step A verification point before creating this checkpoint.
+clean after Step B verification before updating this checkpoint.
 
 ## Security Invariants
 

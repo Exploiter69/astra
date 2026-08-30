@@ -29,4 +29,3 @@ anchor while those boundaries are migrated incrementally.
 
 ## Important
 
-The Gucci prompt is not included here and is not modified by this project.

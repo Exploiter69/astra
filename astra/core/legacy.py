@@ -1332,15 +1332,22 @@ def cmd_loop_35(ctx: AppContext, args: list[str]) -> None:
     else:
         action, confidence, reason, confirm = 'plan', artifact.confidence, 'A recognized artifact is ready for a dry-run plan.', False
 
+    decision = LoopDecision(
+        action=action,
+        confidence=confidence,
+        reason=reason,
+        requires_confirmation=confirm,
+    )
+
     print('ASTRA 3.5 LOOP')
     print()
     print(f'Workspace fingerprint: {current_fp[:16]}')
     print(f'Response:              {artifact.kind} ({artifact.confidence:.0%})')
     print(f'Stale:                 {"YES" if stale else "NO"}')
-    print(f'Next action:           {action}')
-    print(f'Confidence:            {confidence:.0%}')
-    print(f'Reason:                {reason}')
-    if confirm:
+    print(f'Next action:           {decision.action}')
+    print(f'Confidence:            {decision.confidence:.0%}')
+    print(f'Reason:                {decision.reason}')
+    if decision.requires_confirmation:
         print('Confirmation:          REQUIRED')
 
 

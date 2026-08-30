@@ -1,47 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
-
-
-class RiskLevel(str, Enum):
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    UNKNOWN = "unknown"
-
-
-@dataclass
-class FileChange:
-    path: str
-    operation: str = "modify"
-    content: str | None = None
-
-
-@dataclass
-class CommandAction:
-    command: str
-    shell: str = "auto"
-    risk: RiskLevel = RiskLevel.UNKNOWN
-
-
-@dataclass
-class Artifact:
-    kind: str
-    confidence: float
-    raw_text: str
-    files: list = field(default_factory=list)
-    commands: list = field(default_factory=list)
-    warnings: list = field(default_factory=list)
-
-
-@dataclass
-class ActionPlan:
-    action_id: str
-    files: list = field(default_factory=list)
-    commands: list = field(default_factory=list)
-    risk: RiskLevel = RiskLevel.UNKNOWN
-    stale: bool = False
 
 
 # ---------------------------------------------------------------------------

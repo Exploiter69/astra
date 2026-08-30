@@ -9,6 +9,7 @@ from astra.memory.manager import EngineeringMemoryEngine
 from astra.memory.models import MemoryCategory
 from astra.planning.autonomous import EvidenceGroundedPlanner
 from astra.planning.models import (
+    PlannerDecisionState,
     PlanRisk,
     PlannedStep,
     PlanningDecision,
@@ -96,12 +97,12 @@ def test_controller_selects_and_executes_one_step():
         "select_next_step",
         side_effect=[
             PlanningDecision(
-                state=SimpleNamespace(name="READY"),
+                state=PlannerDecisionState.READY,
                 reason="ready",
                 selected_step=step,
             ),
             PlanningDecision(
-                state=SimpleNamespace(name="COMPLETED"),
+                state=PlannerDecisionState.COMPLETED,
                 reason="done",
             ),
         ],

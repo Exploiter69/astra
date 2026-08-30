@@ -22,7 +22,7 @@ The v1.0.0 tag must remain immutable and recoverable.
 
 Current branch: master
 Last verified code commit: fb3f87cd767941439430d4251ef97bee92d6a2a4
-Checkpoint commit: will be created separately after this checkpoint is verified
+Handoff checkpoint commit: 256d52bd9b8f93d248f3d2a13ac2aa26cd3bdd70
 Current milestone: v1.1.0
 Completed step: Step A
 Next approved step: Step B

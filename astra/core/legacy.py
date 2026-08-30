@@ -2018,6 +2018,98 @@ def build_context() -> AppContext:
     return AppContext(env=env, storage=storage)
 
 
+
+@COMMANDS.register(
+    'autonomous-run',
+    'run one bounded plan-orchestrate-replan cycle through existing ASTRA safety',
+)
+def cmd_autonomous_run_80(ctx: AppContext, args: list[str]) -> None:
+    """Run the v1.8 bounded autonomous orchestrator."""
+    import json
+
+    from ..automation.orchestrator import BoundedAutonomousOrchestrator
+
+    yes = '--yes' in args or '-y' in args
+    source_args = [x for x in args if x not in {'--yes', '-y'}]
+
+    source = (
+        Path(source_args[0]).read_text(
+            encoding='utf-8',
+            errors='replace',
+        )
+        if source_args and Path(source_args[0]).exists()
+        else (' '.join(source_args).strip() or ctx.read_clipboard())
+    )
+
+    if not source.strip():
+        UI.info(
+            'Usage: python astra.py autonomous-run [--yes] '
+            '<goal or JSON task manifest>'
+        )
+        return
+
+    executable_payloads = None
+    replan_payloads = None
+    goal_text = source
+
+    if source.lstrip().startswith('{'):
+        try:
+            payload = json.loads(source)
+        except (TypeError, ValueError):
+            payload = None
+
+        if isinstance(payload, dict):
+            goal_text = str(payload.get('goal', '')).strip() or source
+            executable_payloads = payload.get('steps')
+
+            repl = payload.get('replan_steps')
+            if isinstance(repl, list):
+                replan_payloads = repl
+
+    from ..automation.recovery import execute_checkpoint_rollback
+
+    result = BoundedAutonomousOrchestrator(
+        ctx,
+        max_steps=5,
+    ).run_goal(
+        goal_text,
+        executable_payloads=executable_payloads,
+        replan_payloads=replan_payloads,
+        yes=yes,
+        plan_summary_fn=_plan_summary_35_final,
+        apply_fn=_apply_artifact_non_interactive,
+        get_fingerprint_fn=_workspace_fingerprint_35,
+        confirm_fn=UI.ask,
+        record_fn=_record_35,
+        rollback_fn=execute_checkpoint_rollback,
+    )
+
+    print('ASTRA BOUNDED AUTONOMOUS ORCHESTRATION')
+    print(f'Goal:              {result.goal}')
+    print(f'Initial Plan:      {result.initial_plan_id}')
+    print(f'Initial Status:    {result.initial_status}')
+    print(
+        f'Initial Progress:  {result.initial_completed_steps}/'
+        f'{result.initial_total_steps}'
+    )
+    print(f'Replanned:         {result.replanned}')
+
+    if result.replanned:
+        print(f'Replan ID:         {result.replan_id}')
+        print(f'Replan Status:     {result.replan_status}')
+        print(
+            f'Replan Progress:   {result.replan_completed_steps}/'
+            f'{result.replan_total_steps}'
+        )
+
+    if result.reason:
+        print(f'Reason:            {result.reason}')
+
+    if result.succeeded:
+        UI.success('Bounded autonomous orchestration completed.')
+    else:
+        UI.warn('Bounded autonomous orchestration stopped without completion.')
+
 def main() -> None:
     ctx = build_context()
 

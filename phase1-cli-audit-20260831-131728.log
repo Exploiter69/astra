@@ -1,0 +1,119 @@
+=== ASTRA PHASE 1 — CLI/GATE AUDIT ===
+--- CURRENT TREE ---
+?? phase1-baseline-20260831-131213.log
+?? phase1-cli-audit-20260831-131728.log
+--- V1.0 BASELINE ---
+#!/usr/bin/env python3
+from astra.cli import main
+if __name__ == '__main__': main()
+--- CURRENT CLI COMMAND REGISTRATION ---
+astra/core/legacy.py:279:# logic via @COMMANDS.register(...). main() never needs to know the list of
+astra/core/legacy.py:323:        'status', 'metrics', 'history', 'restore', 'clean', 'auto', 'plan', 'loop', 'recover', 'autopilot', 'memory', 'run-safe', 'doctor',
+astra/core/legacy.py:343:COMMANDS = CommandRegistry()
+astra/core/legacy.py:848:@COMMANDS.register('history', "last 10 things copied to clipboard, with an index")
+astra/core/legacy.py:849:def cmd_history(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:862:@COMMANDS.register('restore', "put history item n back on the clipboard", arg_hint='<n>')
+astra/core/legacy.py:863:def cmd_restore(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:890:@COMMANDS.register('status', "what you last ran, and whether tests were passing")
+astra/core/legacy.py:891:def cmd_status(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:911:@COMMANDS.register('pack', "full codebase -> clipboard (task: debug/review/architecture)", arg_hint='[task]')
+astra/core/legacy.py:912:def cmd_pack(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:958:@COMMANDS.register('metrics', "file/extension/token breakdown of what pack would send")
+astra/core/legacy.py:959:def cmd_metrics(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1004:@COMMANDS.register('sync', "tests + git diff + untracked files -> clipboard")
+astra/core/legacy.py:1005:def cmd_sync(ctx: AppContext, args: list[str], precomputed: Optional[tuple] = None) -> bool:
+astra/core/legacy.py:1042:@COMMANDS.register('diff', "just git diff -> clipboard (lightweight review)")
+astra/core/legacy.py:1043:def cmd_diff(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1065:@COMMANDS.register('apply', "detect and validate model response; apply safe file changes", arg_hint='[file]')
+astra/core/legacy.py:1066:def cmd_apply(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1172:@COMMANDS.register('inspect', "detect and summarize the current model response without changing files")
+astra/core/legacy.py:1173:def cmd_inspect(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1191:@COMMANDS.register('rollback', "undo the last apply's checkpoint")
+astra/core/legacy.py:1192:def cmd_rollback(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1232:@COMMANDS.register('clean', "remove temp.patch and __pycache__ clutter")
+astra/core/legacy.py:1233:def cmd_clean(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1256:@COMMANDS.register('auto', "smart dispatcher: inspects state, tells you what to do", aliases=('do',))
+astra/core/legacy.py:1257:def cmd_auto(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1318:@COMMANDS.register('plan', 'build a dry-run action plan from the current model response')
+astra/core/legacy.py:1319:def cmd_plan_35(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1331:@COMMANDS.register('loop', 'observe the workspace and model response, then choose the next safe action')
+astra/core/legacy.py:1332:def cmd_loop_35(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1370:@COMMANDS.register('recover', 'generate a fresh recovery prompt from the current workspace')
+astra/core/legacy.py:1371:def cmd_recover_35(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1466:@COMMANDS.register('doctor', 'inspect project tooling and Astra execution capabilities')
+astra/core/legacy.py:1467:def cmd_doctor_35(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1480:@COMMANDS.register('run-safe', 'run one exact allow-listed validation/read-only command')
+astra/core/legacy.py:1481:def cmd_run_safe_35(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1484:        UI.error("Usage: python astra.py run-safe <command>")
+astra/core/legacy.py:1628:@COMMANDS.register('autopilot', 'observe, plan, apply file changes, run safe validation, and recover on failure')
+astra/core/legacy.py:1629:def cmd_autopilot_35(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1681:        elif block_reason == BlockReason.HIGH_RISK_COMMANDS:
+astra/core/legacy.py:1714:def cmd_recovery_text_35(ctx: AppContext, failure: str) -> str:
+astra/core/legacy.py:1724:@COMMANDS.register(
+astra/core/legacy.py:1728:def cmd_memory_35(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1853:@COMMANDS.register('task-plan', 'decompose a bounded task session and display verified memory context')
+astra/core/legacy.py:1854:def cmd_task_plan_40(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1878:@COMMANDS.register('task', 'execute a bounded multi-step engineering task using existing ASTRA turn safety')
+astra/core/legacy.py:1879:def cmd_task_40(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:1926:@COMMANDS.register('task-run', 'execute an executable evidence-grounded task plan')
+astra/core/legacy.py:1927:def cmd_task_run_40(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:2029:@COMMANDS.register(
+astra/core/legacy.py:2033:def cmd_autonomous_run_80(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:2121:@COMMANDS.register(
+astra/core/legacy.py:2125:def cmd_autonomous_cycle_90(ctx: AppContext, args: list[str]) -> None:
+astra/core/legacy.py:2214:        print(COMMANDS.usage())
+astra/core/legacy.py:2217:    spec = COMMANDS.get(arg)
+astra/core/legacy.py:2220:        print(COMMANDS.usage())
+--- CURRENT EXIT HANDLING ---
+astra/core/legacy.py:408:        return result.stdout.strip() if result.returncode == 0 else 'unknown'
+astra/core/legacy.py:418:        return result.stdout.strip() if result.returncode == 0 else 'unknown'
+astra/core/legacy.py:445:        if result.returncode not in (0, 1):
+astra/core/legacy.py:446:            UI.warn(f"Warning: git check-ignore exited with code {result.returncode}: {result.stderr.strip()}")
+astra/core/legacy.py:485:            return result.returncode == 0, result.stdout + result.stderr
+astra/core/legacy.py:1122:        if check_res.returncode != 0:
+astra/core/legacy.py:1135:        if apply_res.returncode != 0:
+astra/core/legacy.py:1151:                    if restore_res.returncode == 0:
+astra/core/legacy.py:1214:    if reset_res.returncode != 0:
+astra/core/legacy.py:1221:    if result.returncode == 0:
+astra/core/legacy.py:1547:        if check_res.returncode != 0:
+astra/core/legacy.py:1580:            if recheck_res.returncode != 0:
+astra/core/legacy.py:1583:                if restore_res.returncode != 0:
+astra/core/legacy.py:1598:        if apply_res.returncode != 0:
+astra/core/legacy.py:2221:        sys.exit(1)
+--- V1.0 CLI TESTS ---
+tests/test_apply_cli.py
+tests/test_cli_stdin.py
+tests/test_detection_hardening.py
+tests/test_package.py
+tests/test_patch_generation.py
+--- CURRENT TESTS ---
+tests/test_apply_cli.py
+tests/test_autonomous_controller.py
+tests/test_autonomous_cycle.py
+tests/test_autonomous_orchestrator.py
+tests/test_autonomous_planner.py
+tests/test_autonomous_resume.py
+tests/test_autonomous_turn.py
+tests/test_auto_rules.py
+tests/test_cli_stdin.py
+tests/test_detection_hardening.py
+tests/test_engineering_memory.py
+tests/test_loop_decision.py
+tests/test_package.py
+tests/test_patch_generation.py
+tests/test_release_hardening.py
+tests/test_task_session.py
+--- CI ---
+--- CHECKPOINT ---
+425d552 (HEAD -> v1.10.0-rc1) fix: enforce planner risk evidence and replan state
+f61cca5 fix: reject resume without workspace fingerprint
+34afdf9 fix: preserve unrelated state in save_state
+7170878 docs: add Phase 0 forensic audit artifacts
+0a03371 (origin/v1.10.0-rc1) Add v1.10 final autonomous hardening
+001250e (origin/v1.9.0-rc1, v1.9.0-rc1) Add v1.9 complete bounded autonomous engineering cycle
+1433675 (origin/v1.8.0-rc1, v1.8.0-rc1) Add v1.8 bounded autonomous orchestration
+7ac90a2 (origin/v1.7.0-rc1, v1.7.0-rc1) Add v1.7 persistent autonomous resume state
+65daaae (origin/v1.6.0-rc1, v1.6.0-rc1) Add v1.6 bounded autonomous controller
+9f3f7cc (origin/v1.5.0-rc1, v1.5.0-rc1) Add v1.5 evidence-grounded task planner
+72476c0 (origin/v1.4.0-rc1, v1.4.0-rc1) Add v1.4 bounded task session engine
+ec9adef (origin/v1.3.0-rc1, v1.3.0-rc1) feat: add engineering memory context layer

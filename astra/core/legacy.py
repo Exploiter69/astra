@@ -863,12 +863,12 @@ def cmd_history(ctx: AppContext, args: list[str]) -> None:
 def cmd_restore(ctx: AppContext, args: list[str]) -> None:
     if not args:
         UI.error("Usage: python astra.py restore <n>   (see 'python astra.py history' for indices)")
-        return
+        raise SystemExit(1)
     try:
         index = int(args[0])
     except ValueError:
         UI.error("That's not a number. Run 'python astra.py history' to see valid indices.")
-        return
+        raise SystemExit(1)
 
     entries = ctx.storage.list_history()
     if not entries:
@@ -898,6 +898,7 @@ def cmd_status(ctx: AppContext, args: list[str]) -> None:
     tests_str = {True: 'PASSING', False: 'FAILING', None: 'not run'}.get(tests, 'unknown')
     changes_str = "Yes" if ctx.env.git.has_uncommitted_changes() else "No"
 
+    print("ASTRA STATUS")
     print(f"Last action:        {state.get('last_action', 'unknown')}")
     print(f"When:                {state.get('timestamp', 'unknown')}")
     print(f"Tests:               {tests_str}")
@@ -2203,9 +2204,10 @@ def cmd_autonomous_cycle_90(ctx: AppContext, args: list[str]) -> None:
 def main() -> None:
     ctx = build_context()
 
-    # Bare invocation -> the smart dispatcher, not just the help text.
+    # Bare invocation -> expose the complete CLI contract.
+    # The smart dispatcher remains available explicitly through `auto` / `do`.
     if len(sys.argv) < 2:
-        cmd_auto(ctx, [])
+        print(COMMANDS.usage())
         return
 
     arg = sys.argv[1]

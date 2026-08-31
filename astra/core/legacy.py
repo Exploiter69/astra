@@ -564,11 +564,18 @@ class StorageManager:
             return {}
 
     def save_state(self, action: str, tests_passed, **metadata) -> None:
-        state = {
+        # Load-then-update rather than rebuild from scratch. This file is
+        # shared with the engineering-memory store (MEMORY_KEY) and with the
+        # workspace fingerprint the autonomous stale-response guard reads, so
+        # constructing a fresh dict here silently destroyed state this call
+        # does not own. _record_35 and save_memory_records already load before
+        # writing; this matches them.
+        state = self.load_state()
+        state.update({
             'last_action': action,
             'timestamp': time.strftime('%Y-%m-%d %H:%M:%S'),
             'tests_passed': tests_passed,  # True / False / None (not run this action)
-        }
+        })
         # Phase 3.5 metadata is additive; old callers remain valid.
         state.update(metadata)
         try:

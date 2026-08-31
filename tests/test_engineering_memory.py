@@ -285,3 +285,38 @@ def test_turn_can_consume_verified_memory_context(tmp_path, monkeypatch):
 
     assert "Verified contract" in context
     assert "Repository contract is authoritative." in context
+
+
+def test_save_state_preserves_unrelated_state(tmp_path, monkeypatch):
+    """Regression test: save_state rebuilt the state dict from scratch instead
+    of loading it, so every call silently destroyed state it does not own —
+    the engineering-memory store under MEMORY_KEY, and the workspace
+    fingerprint that the autonomous stale-response guard reads
+    (astra/automation/turn.py). cmd_apply calls save_state('apply',
+    tests_passed=None) with no metadata, which was enough to erase both:
+    memory records vanished, and with workspace_fingerprint gone the turn
+    engine's saved_fp became None so the STALE_WORKSPACE check was skipped
+    entirely. Only save_state did this; _record_35 and save_memory_records
+    already loaded before writing."""
+    monkeypatch.chdir(tmp_path)
+
+    storage = StorageManager(Environment())
+    storage.save_state('pack', None, workspace_fingerprint='FP1')
+
+    record = EngineeringMemoryEngine(storage).add_record(
+        MemoryCategory.CONTRACT,
+        "Preserved contract",
+        "Must survive an unrelated save_state call.",
+        "Repository evidence.",
+        timestamp="2026-01-01T00:00:00Z",
+    )
+
+    # Exactly what cmd_apply does: no metadata, so nothing re-supplies the
+    # keys written above.
+    storage.save_state('apply', None)
+
+    state = storage.load_state()
+    assert state['last_action'] == 'apply'
+    assert state['tests_passed'] is None
+    assert state['workspace_fingerprint'] == 'FP1'
+    assert EngineeringMemoryEngine(storage).get_record(record.record_id) is not None

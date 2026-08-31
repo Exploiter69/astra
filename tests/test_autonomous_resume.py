@@ -223,3 +223,34 @@ def test_resume_persists_after_successful_step():
 
     assert result.succeeded is True
     assert result.completed_steps == 2
+
+
+def test_resume_rejects_missing_workspace_fingerprint():
+    """Regression test: _finish persists workspace_fingerprint="" and
+    _resume_start guarded its drift comparison on that stored value being
+    truthy, so an empty fingerprint skipped workspace verification altogether
+    -- fail-open in a resume path contracted to fail closed. Resume must
+    refuse when there is no workspace evidence to compare against."""
+    ctx = _ctx()
+    ctx.storage.load_state.return_value = {
+        "autonomous_run": AutonomousRunState(
+            plan_id="plan-resume",
+            next_step_index=1,
+            completed_step_ids=("s1",),
+            selected_steps=("s1",),
+            workspace_fingerprint="",
+            plan_fingerprint="fp0",
+            status="running",
+        ).to_dict()
+    }
+
+    controller = BoundedAutonomousController(ctx)
+    with patch(
+        "astra.automation.controller.observe_repository",
+        return_value=_obs(),
+    ):
+        state, error = controller._resume_start(_plan(), resume=True)
+
+    assert state is None
+    assert error is not None
+    assert "fingerprint" in error.lower()

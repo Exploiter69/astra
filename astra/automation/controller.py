@@ -210,11 +210,13 @@ class BoundedAutonomousController:
         if observation.untracked_files:
             return None, "Untracked files are present; resume is blocked."
 
-        if (
-            state.workspace_fingerprint
-            and observation.workspace_fingerprint
-            != state.workspace_fingerprint
-        ):
+        if not state.workspace_fingerprint:
+            return None, (
+                "Persisted autonomous state has no workspace fingerprint; "
+                "refusing to resume without verifiable workspace evidence."
+            )
+
+        if observation.workspace_fingerprint != state.workspace_fingerprint:
             return None, "Workspace changed since the persisted autonomous checkpoint."
 
         return state, None

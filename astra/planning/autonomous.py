@@ -37,7 +37,7 @@ class EvidenceGroundedPlanner:
     def __init__(self, max_steps=DEFAULT_MAX_PLAN_STEPS):
         self.max_steps = max(1, min(int(max_steps), ABSOLUTE_MAX_PLAN_STEPS))
 
-    def _blocked(self, goal, observation, evidence, reason, timestamp):
+    def _blocked(self, goal, observation, evidence, reason, timestamp, is_replanned=False):
         return TaskPlan(
             plan_id=generate_plan_id(goal.goal_text, observation.workspace_fingerprint, 0, reason),
             goal=goal,
@@ -47,6 +47,7 @@ class EvidenceGroundedPlanner:
             max_steps=self.max_steps,
             created_at=timestamp,
             fingerprint_at_creation=observation.workspace_fingerprint,
+            is_replanned=is_replanned,
             metadata={"block_reason": reason},
         )
 
@@ -113,7 +114,7 @@ class EvidenceGroundedPlanner:
                         expected_files=files,
                         evidence_refs=refs,
                         expected_verification=str(payload.get("verification", verification)).strip(),
-                        risk=PlanRisk.LOW,
+                        risk=PlanRisk.LOW if refs else PlanRisk.REVIEW,
                         dependencies=deps,
                         status=StepStatus.READY if index == 1 else StepStatus.PROPOSED,
                         raw_response=raw,
@@ -129,7 +130,7 @@ class EvidenceGroundedPlanner:
                 goal=goal,
                 steps=tuple(steps),
                 evidence_collected=tuple(evidence),
-                risk=PlanRisk.LOW,
+                risk=PlanRisk.LOW if evidence else PlanRisk.REVIEW,
                 max_steps=self.max_steps,
                 created_at=timestamp,
                 fingerprint_at_creation=observation.workspace_fingerprint,
@@ -259,6 +260,7 @@ class EvidenceGroundedPlanner:
                 evidence,
                 "replan_limit_exceeded",
                 timestamp,
+                is_replanned=True,
             )
 
         statement = f"Previous step {failed_step_index + 1} failed: {failure_reason}"

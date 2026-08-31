@@ -261,3 +261,40 @@ def test_session_blocks_dry_run_plan():
 def test_hard_bounds():
     assert DEFAULT_MAX_PLAN_STEPS == 5
     assert ABSOLUTE_MAX_PLAN_STEPS == 10
+
+
+def test_executable_payload_without_evidence_is_not_low_risk():
+    """Regression test: the executable-payload branch assigned PlanRisk.LOW
+    unconditionally, while the dry-run branch was evidence-gated -- so the path
+    that mutates was labelled less risky than the path that cannot. Caller
+    payloads with no evidence backing must not be labelled LOW."""
+    goal = normalize_task_goal("apply caller supplied change")
+    plan = EvidenceGroundedPlanner().create_plan(
+        goal,
+        _obs(),
+        [],
+        executable_payloads=[{"raw_response": "diff --git a/a.py b/a.py"}],
+    )
+    assert plan.is_executable is True
+    assert plan.risk is PlanRisk.REVIEW
+    assert plan.steps[0].risk is PlanRisk.REVIEW
+
+
+def test_replan_limit_block_is_marked_replanned():
+    """Regression test: _blocked() returned is_replanned=False, so the
+    orchestrator's `replanned.is_replanned and replanned.is_blocked` branch
+    never fired for replan_limit_exceeded and the case was misreported as a
+    dry-run plan lacking executable payloads."""
+    goal = normalize_task_goal("fix")
+    step = PlannedStep(
+        "s1", 1, "Step", "obj", "rat",
+        raw_response="diff", expected_verification="pytest",
+    )
+    plan = TaskPlan("p1", goal, (step,), (), fingerprint_at_creation="fp0")
+    planner = EvidenceGroundedPlanner()
+
+    first = planner.replan(goal, _obs(), plan, 0, "failed", [])
+    exhausted = planner.replan(goal, _obs(), first, 0, "again", [])
+
+    assert exhausted.metadata["block_reason"] == "replan_limit_exceeded"
+    assert exhausted.is_replanned is True
